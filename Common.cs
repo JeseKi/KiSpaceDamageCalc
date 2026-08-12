@@ -30,13 +30,27 @@ public static class Common
 
     public static string GetKiSpaceDamageCalcText(string key, params object[] args) => Language.GetTextValue($"Mods.KiSpaceDamageCalc.{key}", args);
 
+    /// <summary>
+    /// 当前是否为"联机客户端"角色：纯客户端（netMode==1），或主机联机的主机（netMode==2 但非专用服务器）。
+    /// 这两种角色都通过 DamageCalcClient 在本地记录自己造成的伤害。
+    /// 原代码漏掉了主机联机分支：netMode==2 时既不进客户端分支也不进单机分支，
+    /// 主机自己的伤害在联机时永远不会被统计。
+    /// </summary>
+    private static bool IsClientSide()
+    {
+        int mode = (int)Main.netMode;
+        return mode == KiNetmodeID.MultiplayerClient || (mode == KiNetmodeID.Server && !Main.dedServ);
+    }
+
     public static void AddDamage(int damage, Projectile proj)
     {
-        if (Main.netMode.Equals(KiNetmodeID.MultiplayerClient))
+        // 原代码用 Main.netMode.Equals(KiNetmodeID.Xxx) 比较，当 netMode 是枚举类型时
+        // 永远返回 false，统计会整体失效；统一转 int 比较。
+        if (IsClientSide())
         {
             DamageCalcClient.AddDamage(damage, proj);
         }
-        else if (Main.netMode.Equals(KiNetmodeID.SinglePlayer))
+        else if ((int)Main.netMode == KiNetmodeID.SinglePlayer)
         {
             DamageCalcSinglePlayer.AddDamage(damage, proj);
         }
@@ -44,11 +58,11 @@ public static class Common
 
     public static void AddDamage(int damage, Item item)
     {
-        if (Main.netMode.Equals(KiNetmodeID.MultiplayerClient))
+        if (IsClientSide())
         {
             DamageCalcClient.AddDamage(damage, item);
         }
-        else if (Main.netMode.Equals(KiNetmodeID.SinglePlayer))
+        else if ((int)Main.netMode == KiNetmodeID.SinglePlayer)
         {
             DamageCalcSinglePlayer.AddDamage(damage, item);
         }
@@ -56,11 +70,11 @@ public static class Common
 
     public static void AddHitTakenCount()
     {
-        if (Main.netMode.Equals(KiNetmodeID.MultiplayerClient))
+        if (IsClientSide())
         {
             DamageCalcClient.AddHitTakenCount();
         }
-        else if (Main.netMode.Equals(KiNetmodeID.SinglePlayer))
+        else if ((int)Main.netMode == KiNetmodeID.SinglePlayer)
         {
             DamageCalcSinglePlayer.AddHitTakenCount();
         }
