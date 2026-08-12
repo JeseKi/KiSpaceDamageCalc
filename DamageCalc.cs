@@ -19,7 +19,11 @@ public static class DamageCalcServer{
     public static DateTime StartTime;
     public static TimeSpan battleDuration;
     public static int EndTime = 0;
-    public const int MAX_WAIT_TIME = 60;
+    /// <summary>
+    /// 结算等待上限（tick）。原来是 60 tick（约 1 秒），网络稍一抖动就等不到客户端数据、
+    /// 直接打印缺失的统计。改为 600 tick（约 10 秒）兜底；数据到齐时会立刻结算，不会让玩家多等。
+    /// </summary>
+    public const int MAX_WAIT_TIME = 600;
     public static bool InReseting = false;
     public static string CurrentLanguage;
     public static List<string> PlayerCurrentLanguages = new List<string>();
@@ -41,7 +45,9 @@ public static class DamageCalcServer{
     /// </summary>
     public static Dictionary<string, Dictionary<string, int>> PlayerToDamagesourceDamages = new Dictionary<string, Dictionary<string, int>>();
     public static void Start(){
-        if (started || !Main.dedServ)
+        // 原来要求 Main.dedServ（专用服务器），主机联机（netMode==2 但 dedServ==false）时
+        // 服务端统计完全不启动，整个多人模式都没数据。
+        if (started || (int)Main.netMode != KiNetmodeID.Server)
             return;
 
         started = true;
@@ -51,7 +57,7 @@ public static class DamageCalcServer{
 
     public static void StartReset()
     {
-        if (InReseting || !Main.dedServ) return; 
+        if (InReseting || (int)Main.netMode != KiNetmodeID.Server) return; 
         battleDuration = DateTime.Now - StartTime;
 
         InReseting = true;
@@ -61,7 +67,7 @@ public static class DamageCalcServer{
 
     public static void UpdateReset()
     {
-        if (!InReseting || !Main.dedServ) return;
+        if (!InReseting || (int)Main.netMode != KiNetmodeID.Server) return;
 
         if (NeedBroadcast())
         {
@@ -127,7 +133,9 @@ public static class DamageCalcServer{
         KiLogger.LogOnMutiMode($"========== {GetKiSpaceDamageCalcText("DamageStatistics")} ==========",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TotalTeamDamage")}: {AllPlayersTotalDamage}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TimeText")}: {FormatBattleTime(battleDuration)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TeamAverageDPS")}: {(int)(AllPlayersTotalDamage / battleDuration.TotalSeconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+        // 战斗时间过短时 TotalSeconds 接近 0，直接相除会得到无效 DPS，兜底为至少 1 秒
+        double seconds = Math.Max(1.0, battleDuration.TotalSeconds);
+        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TeamAverageDPS")}: {(int)(AllPlayersTotalDamage / seconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         
         for (int i = 0; i < playerTotalDamages.Count; i++)
         {
@@ -137,7 +145,7 @@ public static class DamageCalcServer{
             
             string playerRank = $"{player.Key}: {player.Value} | {damagePercentage:F1}%";
             KiLogger.LogOnMutiMode(playerRank, color: rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
-            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", player.Key)}: {(int)(player.Value / battleDuration.TotalSeconds)}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
+            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", player.Key)}: {(int)(player.Value / seconds)}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
             KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerHitTakenCount", player.Key)}: {PlayerToHitTakenCounts[player.Key]}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
             
             if (PlayerToDamagesourceDamages.TryGetValue(player.Key, out var itemDamages))
@@ -214,6 +222,8 @@ public static class DamageCalcServer{
     {
         ModPacket packet = ThisMod.GetPacket();
         packet.Write((byte)NetMessageType.StartRecording);
+        // 说明：tML 的 mod 包只有 UDP 通道（ModPacket.Send 没有可靠性参数）。
+        // 该包丢失也无妨——客户端本地检测到 boss 战开始/结束同样会启动/结束记录。
         packet.Send();
     }
 
@@ -249,21 +259,43 @@ public static class DamageCalcServer{
     public static void ReceiveAllDamageDataFromClient(BinaryReader reader)
     {
         string playerName = reader.ReadString();
-        PlayersAllDamageDataReceived.Add(playerName);
-
-        if (PlayersDamaged.Contains(playerName))
+        int hitTakenCount = reader.ReadInt32();
+        int totalDamage = reader.ReadInt32();
+        int count = reader.ReadInt32();
+        Dictionary<string, int> sourceDamages = new Dictionary<string, int>();
+        for (int i = 0; i < count; i++)
         {
-            PlayerToHitTakenCounts[playerName] = reader.ReadInt32();
-            PlayerToTotalDamage[playerName] = reader.ReadInt32();
-            PlayerToDamagesourceDamages[playerName] = new Dictionary<string, int>();
-            int count = reader.ReadInt32();
-            for (int i = 0; i < count; i++)
-            {
-                string itemName = reader.ReadString();
-                int damage = reader.ReadInt32();
-                PlayerToDamagesourceDamages[playerName][itemName] = damage;
-            }
+            string itemName = reader.ReadString();
+            int damage = reader.ReadInt32();
+            sourceDamages[itemName] = damage;
         }
+
+        SubmitClientData(playerName, hitTakenCount, totalDamage, sourceDamages);
+    }
+
+    /// <summary>
+    /// 记录某位玩家整场战斗的数据（网络包解析与主机联机本地合并共用）。
+    /// 原实现要求玩家必须先发过 PlayerDamaged 包才接受数据，但两个包是分开发送的，
+    /// 网络乱序时 AllDamageData 先到，该玩家的数据就会被整个丢弃——这正是多人下
+    /// "两个人都有输出却只统计到一个人"的直接原因。收到数据包本身就说明该玩家造成了伤害，
+    /// 直接记录即可，不再依赖先到的 PlayerDamaged 包。
+    /// </summary>
+    public static void SubmitClientData(string playerName, int hitTakenCount, int totalDamage, Dictionary<string, int> sourceDamages)
+    {
+        if ((int)Main.netMode != KiNetmodeID.Server) return;
+        // 只接收"结算等待窗口"内的数据：既防止客户端早于服务端结束记录，
+        // 也防止上一场战斗迟到的包污染下一场战斗的统计
+        if (!InReseting) return;
+        // 客户端可能因"本地检测到战斗结束"和"收到 EndRecording 广播"各触发一次发送，这里去重
+        if (PlayersAllDamageDataReceived.Contains(playerName)) return;
+
+        PlayersAllDamageDataReceived.Add(playerName);
+        if (!PlayersDamaged.Contains(playerName))
+            PlayersDamaged.Add(playerName);
+
+        PlayerToHitTakenCounts[playerName] = hitTakenCount;
+        PlayerToTotalDamage[playerName] = totalDamage;
+        PlayerToDamagesourceDamages[playerName] = new Dictionary<string, int>(sourceDamages);
     }
 
     /// <summary>
@@ -273,7 +305,17 @@ public static class DamageCalcServer{
     public static void ReceiveClinetLanguageFromServer(BinaryReader reader)
     {
         string language = reader.ReadString();
-        PlayerCurrentLanguages.Add(language);
+        ReceiveClientLanguageLocal(language);
+    }
+
+    /// <summary>
+    /// 记录客户端语言（网络接收与主机联机本地合并共用）。按语言去重，
+    /// 避免同一玩家每场战斗重复上报导致 DecideLanguage 权重统计失真。
+    /// </summary>
+    public static void ReceiveClientLanguageLocal(string language)
+    {
+        if (!PlayerCurrentLanguages.Contains(language))
+            PlayerCurrentLanguages.Add(language);
     }
     #endregion
     #endregion
@@ -285,7 +327,6 @@ public static class DamageCalcClient
     public static int LocalTotalDamage = 0;
     public static Dictionary<string, int> DamagesourceToTotalDamage = new Dictionary<string, int>();
     public static int HitTakenCount = 0;
-    public static bool oldDamaged = false;
     public static bool Damaged = false;
     public static bool started = false;
 
@@ -339,28 +380,29 @@ public static class DamageCalcClient
     public static void Reset(){
         if (Main.dedServ) return;
 
-        SendClinetLanguageToServer();
-        SendAllDamageDataToServer();
+        if ((int)Main.netMode == KiNetmodeID.Server)
+        {
+            // 主机联机：服务端收不到自己广播的包，本地直接把统计合并进服务端数据
+            if (Damaged)
+            {
+                DamageCalcServer.SubmitClientData(Main.LocalPlayer.name, HitTakenCount, LocalTotalDamage, new Dictionary<string, int>(DamagesourceToTotalDamage));
+            }
+            DamageCalcServer.ReceiveClientLanguageLocal(LanguageManager.Instance.ActiveCulture.Name);
+        }
+        else
+        {
+            SendClinetLanguageToServer();
+            SendAllDamageDataToServer();
+        }
 
         started = false;
         LocalTotalDamage = 0;
         HitTakenCount=0;
         DamagesourceToTotalDamage.Clear();
-        oldDamaged = false;
         Damaged = false;
         return;
     }
 
-    public static void CheckDamaged(){
-        if (Main.dedServ || !started) return;
-        
-        if (oldDamaged != Damaged)
-        {
-            SendDamagedToServer();
-            oldDamaged = Damaged;
-        }
-    }
-    
     #region 同步
     /// <summary>
     /// 使客户端开始记录，避免某些情况下客户端应当开始记录但未开始记录的情况
@@ -381,48 +423,63 @@ public static class DamageCalcClient
     }
 
     /// <summary>
-    /// 发送客户端玩家是否造成了伤害
-    /// </summary>
-    /// <param name="playerName"></param>
-    /// <param name="projDamaged"></param>
-    /// <param name="itemDamaged"></param>
-    public static void SendDamagedToServer()
-    {
-        if (Main.dedServ) return;
-
-        ModPacket packet = ThisMod.GetPacket();
-        packet.Write((byte)NetMessageType.PlayerDamaged);
-        packet.Write(Main.LocalPlayer.name);
-        packet.Write(Damaged);
-        
-        packet.Send();
-
-    }
-
-    /// <summary>
     /// 发送本地玩家所有伤害数据和受击次数到服务端
     /// </summary>
     public static void SendAllDamageDataToServer()
     {
         if (!Damaged || Main.dedServ) return;
 
-        ModPacket packet = ThisMod.GetPacket();
-        packet.Write((byte)NetMessageType.AllDamageData);
-        packet.Write(Main.LocalPlayer.name);
+        _pendingPayload = BuildAllDamageDataPayload();
+        _resendTicks = 15;
+        SendPendingPayload();
+    }
 
-        if (Damaged)
+    /// <summary>
+    /// 每帧调用（MainSystem.PreUpdateEntities），在战斗结束后的 15 tick 内
+    /// 每 5 tick 重发一次统计载荷，弥补 UDP 丢包。
+    /// </summary>
+    public static void UpdateResend()
+    {
+        if (_pendingPayload == null) return;
+        if (_resendTicks-- <= 0)
         {
-            packet.Write(HitTakenCount);
-            packet.Write(LocalTotalDamage);
-            packet.Write(DamagesourceToTotalDamage.Count);
+            _pendingPayload = null;
+            return;
+        }
+        if (_resendTicks % 5 == 0)
+        {
+            SendPendingPayload();
+        }
+    }
+
+    private static byte[] _pendingPayload = null;
+    private static int _resendTicks = 0;
+
+    private static void SendPendingPayload()
+    {
+        if (_pendingPayload == null) return;
+        ModPacket packet = ThisMod.GetPacket();
+        packet.Write(_pendingPayload);
+        packet.Send();
+    }
+
+    private static byte[] BuildAllDamageDataPayload()
+    {
+        using (MemoryStream ms = new MemoryStream())
+        using (BinaryWriter bw = new BinaryWriter(ms))
+        {
+            bw.Write((byte)NetMessageType.AllDamageData);
+            bw.Write(Main.LocalPlayer.name);
+            bw.Write(HitTakenCount);
+            bw.Write(LocalTotalDamage);
+            bw.Write(DamagesourceToTotalDamage.Count);
             foreach (var pair in DamagesourceToTotalDamage)
             {
-                packet.Write(pair.Key);
-                packet.Write(pair.Value);
+                bw.Write(pair.Key);
+                bw.Write(pair.Value);
             }
+            return ms.ToArray();
         }
-
-        packet.Send();
     }
 
     /// <summary>
@@ -454,7 +511,7 @@ public static class DamageCalcSinglePlayer
     /// </summary>
     public static Dictionary<string, int> DamagesourceDamages = new Dictionary<string, int>();
     public static void Start(){
-        if (started || !Main.netMode.Equals(KiNetmodeID.SinglePlayer))
+        if (started || (int)Main.netMode != KiNetmodeID.SinglePlayer)
             return;
 
         started = true;
@@ -498,7 +555,7 @@ public static class DamageCalcSinglePlayer
         HitTakenCount++;
     }
     public static void Reset(){
-        if (!Main.netMode.Equals(KiNetmodeID.SinglePlayer) || !started) return;
+        if ((int)Main.netMode != KiNetmodeID.SinglePlayer || !started) return;
         battleDuration = DateTime.Now - StartTime;
         DisplayDamageStatistics();
         
@@ -524,7 +581,8 @@ public static class DamageCalcSinglePlayer
         KiLogger.LogOnMutiMode($"========== {GetKiSpaceDamageCalcText("DamageStatistics")} ==========",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TotalTeamDamage")}: {TotalDamage}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TimeText")}: {FormatBattleTime(battleDuration)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", Main.LocalPlayer.name)}: {(int)(TotalDamage / battleDuration.TotalSeconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+        double seconds = Math.Max(1.0, battleDuration.TotalSeconds);
+        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", Main.LocalPlayer.name)}: {(int)(TotalDamage / seconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("LocalHitTakenCount")}: {HitTakenCount}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
 
         int maxNameWidth = sortedDamages.Max(x => GetDisplayLength(x.Key));

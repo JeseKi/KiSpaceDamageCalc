@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using KiSpaceDamageCalc.Systems;
 using Terraria.ModLoader;
 
 namespace KiSpaceDamageCalc
@@ -10,10 +9,10 @@ namespace KiSpaceDamageCalc
 		public static string ModRoot => AppContext.BaseDirectory;
         internal enum NetMessageType : byte
         {
-            ServerData = 0,
+            ServerData = 0,       // 已废弃：客户端不再轮询服务器 Tick
 			StartRecording = 1,
 			EndRecording = 2,
-			PlayerDamaged = 3,
+			PlayerDamaged = 3,    // 兼容保留：新客户端不再发送，服务端仍能处理旧客户端的包
 			AllDamageData = 4,
 			ClientLanguage = 5
         }
@@ -23,9 +22,6 @@ namespace KiSpaceDamageCalc
 			NetMessageType msgType = (NetMessageType)reader.ReadByte();
 			switch (msgType)
 			{
-				case NetMessageType.ServerData:
-					MainSystem.HandelServerData(msgType, reader, false, out _);
-					break;
 				case NetMessageType.StartRecording:
 					DamageCalcClient.ReceiveStartFromServer();
 					break;

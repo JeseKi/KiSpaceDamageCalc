@@ -1,10 +1,6 @@
-using System.IO;
 using Terraria;
-using Terraria.ID;
-using Terraria.Localization;
 using Terraria.ModLoader;
 using static KiSpaceDamageCalc.Common;
-using static KiSpaceDamageCalc.KiSpaceDamageCalc;
 
 namespace KiSpaceDamageCalc.Systems
 {
@@ -19,19 +15,22 @@ namespace KiSpaceDamageCalc.Systems
             {
                 StartDamageCalc();
             }
-            DamageCalcClient.CheckDamaged();
-            if (Main.netMode != KiNetmodeID.MultiplayerClient)
+            // 战斗结束统计载荷的 UDP 丢包重发（客户端才可能挂起载荷，服务端调用是空操作）
+            DamageCalcClient.UpdateResend();
+            // 服务端（含主机联机）维护服务器 Tick。
+            // 原实现会让每个客户端每帧发送 ServerData 请求、服务端每帧向所有客户端广播回复，
+            // 纯属浪费网络流量，而且这些 UDP 包会挤占统计包的带宽和发送队列，加剧统计丢包。
+            // 客户端其实根本用不到 ServerTick，该同步机制已整体移除。
+            if ((int)Main.netMode != KiNetmodeID.MultiplayerClient)
             {
                 ServerTick++;
-                return;
             }
-            RequestServerData();
         }
 
         public override void PostUpdateNPCs()
         {
             DamageCalcServer.UpdateReset();
-            
+
             if (!PlayerInBossBattle())
             {
                 EndDamageCalc();
@@ -40,7 +39,7 @@ namespace KiSpaceDamageCalc.Systems
         #region 辅助方法
 
         private void StartDamageCalc() {
-            switch (Main.netMode) {
+            switch ((int)Main.netMode) {
                 case KiNetmodeID.SinglePlayer:
                     if (!DamageCalcSinglePlayer.started) DamageCalcSinglePlayer.Start();
                     break;
@@ -49,11 +48,14 @@ namespace KiSpaceDamageCalc.Systems
                     break;
                 case KiNetmodeID.Server:
                     if (!DamageCalcServer.started) DamageCalcServer.Start();
+                    // 主机联机：服务端广播的 StartRecording 主机自己收不到，
+                    // 需要同步启动本机的客户端统计，否则主机自己的伤害完全不会被记录
+                    if (!Main.dedServ && !DamageCalcClient.started) DamageCalcClient.Start();
                     break;
             }
         }
         private void EndDamageCalc() {
-            switch (Main.netMode) {
+            switch ((int)Main.netMode) {
                 case KiNetmodeID.SinglePlayer:
                     if (DamageCalcSinglePlayer.started) DamageCalcSinglePlayer.Reset();
                     break;
@@ -62,44 +64,12 @@ namespace KiSpaceDamageCalc.Systems
                     break;
                 case KiNetmodeID.Server:
                     if (DamageCalcServer.started) DamageCalcServer.StartReset();
+                    // 主机联机：先进入结算等待窗口，再把主机本地统计合并进服务端
+                    if (!Main.dedServ && DamageCalcClient.started) DamageCalcClient.Reset();
                     break;
             }
         }
-        
-        #endregion
-        #region 同步
-        public static void RequestServerData()
-        {
-            if (Main.netMode != KiNetmodeID.MultiplayerClient) return;
 
-            ModPacket packet = ThisMod.GetPacket();
-            packet.Write((byte)NetMessageType.ServerData);
-            packet.Send(-1, -1);
-        }
-
-        internal static void HandelServerData(NetMessageType type, BinaryReader reader, bool hasHandled, out bool handled)
-        {
-            handled = true;
-            if (hasHandled) return;
-            if (type != NetMessageType.ServerData)
-            {
-                handled = false;
-                return;
-            }
-            if (Main.netMode == KiNetmodeID.Server)
-            {
-                SendServerData();
-                return;
-            }
-            ServerTick = reader.ReadInt32();
-        }
-
-        private static void SendServerData() {
-            ModPacket packet = ThisMod.GetPacket();
-            packet.Write((byte)NetMessageType.ServerData);
-            packet.Write(ServerTick);
-            packet.Send(-1, -1);
-        }
         #endregion
     }
 }
