@@ -5,3 +5,34 @@ TeamAverageDPS: 团队平均每秒伤害
 PlayerAverageDPS: "{0}的平均每秒伤害"
 PlayerHitTakenCount: "{0}的受击次数"
 LocalHitTakenCount: 受击次数
+
+Configs: {
+	DamageCalcConfig: {
+		DisplayName: 伤害统计配置
+		Headers.Language: 语言
+
+		Values: {
+			Language: {
+				Label: 战报语言
+				Tooltip: 战报输出使用的语言。仅在打印战报时临时切换服务端语言，输出完成后立即恢复。
+
+				English: {
+					Label: 英语
+					Tooltip: 使用英语输出战报。
+				}
+
+				ChineseSimplified: {
+					Label: 简体中文
+					Tooltip: 使用简体中文输出战报。
+				}
+			}
+		}
+
+		Language: {
+			// Label: Language
+			// Tooltip: ""
+		}
+	}
+
+	// ReportLanguage.Tooltip: ""
+}

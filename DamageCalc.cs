@@ -22,7 +22,6 @@ public static class DamageCalcServer{
     public const int MAX_WAIT_TIME = 60;
     public static bool InReseting = false;
     public static string CurrentLanguage;
-    public static List<string> PlayerCurrentLanguages = new List<string>();
     public static Dictionary<string, int> PlayerToHitTakenCounts = new Dictionary<string, int>();
     /// <summary>
     /// 各玩家造成的总伤害
@@ -85,7 +84,6 @@ public static class DamageCalcServer{
         EndTime = 0;
         battleDuration = TimeSpan.Zero;
         started = false;
-        PlayerCurrentLanguages.Clear();
         PlayerToHitTakenCounts.Clear();
         
         PlayerToTotalDamage.Clear();
@@ -120,38 +118,43 @@ public static class DamageCalcServer{
         
         if (!playerTotalDamages.Any()) return;
 
-        string language = DecideLanguage();
-        if (language != LanguageManager.Instance.ActiveCulture.Name)
-            LanguageManager.Instance.SetLanguage(language);
-        
-        KiLogger.LogOnMutiMode($"========== {GetKiSpaceDamageCalcText("DamageStatistics")} ==========",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TotalTeamDamage")}: {AllPlayersTotalDamage}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TimeText")}: {FormatBattleTime(battleDuration)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TeamAverageDPS")}: {(int)(AllPlayersTotalDamage / battleDuration.TotalSeconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
-        
-        for (int i = 0; i < playerTotalDamages.Count; i++)
-        {
-            var player = playerTotalDamages[i];
-            float damagePercentage = (float)player.Value / AllPlayersTotalDamage * 100;
-            Color rankColor = GetPlayerRankColor(i, playerTotalDamages.Count);
-            
-            string playerRank = $"{player.Key}: {player.Value} | {damagePercentage:F1}%";
-            KiLogger.LogOnMutiMode(playerRank, color: rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
-            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", player.Key)}: {(int)(player.Value / battleDuration.TotalSeconds)}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
-            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerHitTakenCount", player.Key)}: {PlayerToHitTakenCounts[player.Key]}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
-            
-            if (PlayerToDamagesourceDamages.TryGetValue(player.Key, out var itemDamages))
-            {
-                var sortedDamages = itemDamages
-                    .OrderByDescending(x => x.Value)
-                    .ToList();
-                    
-                if (!sortedDamages.Any())
-                {
-                    continue;
-                }
+        // 战报使用配置指定的语言。仅临时切换，输出后恢复服务端原语言，避免污染原版与其他模组的输出。
+        string originalLanguage = LanguageManager.Instance.ActiveCulture.Name;
+        string reportLanguage = DamageCalcConfig.Instance?.GetCultureName() ?? "en-US";
+        bool needRestoreLanguage = reportLanguage != originalLanguage;
+        if (needRestoreLanguage)
+            LanguageManager.Instance.SetLanguage(reportLanguage);
 
-                int maxNameWidth = sortedDamages.Max(x => GetDisplayLength(x.Key));
+        try
+        {
+            KiLogger.LogOnMutiMode($"========== {GetKiSpaceDamageCalcText("DamageStatistics")} ==========",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TotalTeamDamage")}: {AllPlayersTotalDamage}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TimeText")}: {FormatBattleTime(battleDuration)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+            KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("TeamAverageDPS")}: {(int)(AllPlayersTotalDamage / battleDuration.TotalSeconds)}", Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+            
+            for (int i = 0; i < playerTotalDamages.Count; i++)
+            {
+                var player = playerTotalDamages[i];
+                float damagePercentage = (float)player.Value / AllPlayersTotalDamage * 100;
+                Color rankColor = GetPlayerRankColor(i, playerTotalDamages.Count);
+                
+                string playerRank = $"{player.Key}: {player.Value} | {damagePercentage:F1}%";
+                KiLogger.LogOnMutiMode(playerRank, color: rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
+                KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerAverageDPS", player.Key)}: {(int)(player.Value / battleDuration.TotalSeconds)}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
+                KiLogger.LogOnMutiMode($"{GetKiSpaceDamageCalcText("PlayerHitTakenCount", player.Key)}: {PlayerToHitTakenCounts[player.Key]}", rankColor, logCodePosition: false, logServerTick: false, logPlatform: false);
+                
+                if (PlayerToDamagesourceDamages.TryGetValue(player.Key, out var itemDamages))
+                {
+                    var sortedDamages = itemDamages
+                        .OrderByDescending(x => x.Value)
+                        .ToList();
+                        
+                    if (!sortedDamages.Any())
+                    {
+                        continue;
+                    }
+
+                    int maxNameWidth = sortedDamages.Max(x => GetDisplayLength(x.Key));
                     int maxDamageLength = sortedDamages.Max(x => x.Value.ToString().Length);
 
                     for (int j = 0; j < sortedDamages.Count; j++)
@@ -170,41 +173,18 @@ public static class DamageCalcServer{
                             logPlatform: false
                         );
                     }
+                }
             }
+            KiLogger.LogOnMutiMode("==========================",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
         }
-        KiLogger.LogOnMutiMode("==========================",Color.Purple, logCodePosition: false, logServerTick: false, logPlatform: false);
+        finally
+        {
+            if (needRestoreLanguage)
+                LanguageManager.Instance.SetLanguage(originalLanguage);
+        }
     }
 
-    private static string DecideLanguage()
-    {
-        if (PlayerCurrentLanguages.Count == 0)
-            return "en-US";
-            
-        if (PlayerCurrentLanguages.Count == 1)
-            return PlayerCurrentLanguages[0];
-            
-        var languageCounts = PlayerCurrentLanguages
-            .GroupBy(x => x)
-            .Select(g => new { Language = g.Key, Count = g.Count() })
-            .OrderByDescending(x => x.Count)
-            .ToList();
-            
-        int maxCount = languageCounts[0].Count;
-        
-        var mostUsedLanguages = languageCounts
-            .Where(x => x.Count == maxCount)
-            .Select(x => x.Language)
-            .ToList();
-            
-        if (mostUsedLanguages.Count == 1)
-            return mostUsedLanguages[0];
-            
-        if (mostUsedLanguages.Any(lang => lang.StartsWith("en")))
-            return mostUsedLanguages.First(lang => lang.StartsWith("en"));
-            
-        return mostUsedLanguages.OrderByDescending(x => x).First();
-    }
-    
+
     #region 同步
 
     /// <summary>
@@ -266,15 +246,6 @@ public static class DamageCalcServer{
         }
     }
 
-    /// <summary>
-    /// 接收客户端语言
-    /// </summary>
-    /// <param name="reader"></param>
-    public static void ReceiveClinetLanguageFromServer(BinaryReader reader)
-    {
-        string language = reader.ReadString();
-        PlayerCurrentLanguages.Add(language);
-    }
     #endregion
     #endregion
 }
@@ -339,7 +310,6 @@ public static class DamageCalcClient
     public static void Reset(){
         if (Main.dedServ) return;
 
-        SendClinetLanguageToServer();
         SendAllDamageDataToServer();
 
         started = false;
@@ -422,19 +392,6 @@ public static class DamageCalcClient
             }
         }
 
-        packet.Send();
-    }
-
-    /// <summary>
-    /// 向服务端发送本地玩家的语言设置
-    /// </summary>
-    public static void SendClinetLanguageToServer()
-    {
-        if (Main.dedServ) return;
-
-        ModPacket packet = ThisMod.GetPacket();
-        packet.Write((byte)NetMessageType.ClientLanguage);
-        packet.Write(LanguageManager.Instance.ActiveCulture.Name);
         packet.Send();
     }
     #endregion

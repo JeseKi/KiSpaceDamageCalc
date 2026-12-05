@@ -3,7 +3,7 @@ using Terraria.ModLoader;
 using static KiSpaceDamageCalc.Common;
 using static Terraria.Player;
 
-namespace KiSpaceDamageCalc.Player
+namespace KiSpaceDamageCalc.Players
 {
     public class MainPlayer : ModPlayer
     {
