@@ -5,3 +5,34 @@ TeamAverageDPS: Team Average DPS
 PlayerAverageDPS: "{0}'s Average DPS"
 PlayerHitTakenCount: "{0}'s Hit Taken Count"
 LocalHitTakenCount: Hit Taken Count
+
+Configs: {
+	DamageCalcConfig: {
+		DisplayName: Damage Calc Config
+		Headers.Language: Language
+
+		Values: {
+			Language: {
+				Label: Report Language
+				Tooltip: The language used for the damage report. The server's global language is only switched temporarily while printing and is restored afterwards.
+
+				English: {
+					Label: English
+					Tooltip: Print the damage report in English.
+				}
+
+				ChineseSimplified: {
+					Label: Simplified Chinese
+					Tooltip: Print the damage report in Simplified Chinese.
+				}
+			}
+		}
+
+		Language: {
+			Label: Language
+			Tooltip: ""
+		}
+	}
+
+	ReportLanguage.Tooltip: ""
+}

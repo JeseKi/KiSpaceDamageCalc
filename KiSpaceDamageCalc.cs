@@ -14,8 +14,7 @@ namespace KiSpaceDamageCalc
 			StartRecording = 1,
 			EndRecording = 2,
 			PlayerDamaged = 3,
-			AllDamageData = 4,
-			ClientLanguage = 5
+			AllDamageData = 4
         }
 
         public override void HandlePacket(BinaryReader reader, int whoAmI)
@@ -37,9 +36,6 @@ namespace KiSpaceDamageCalc
 					break;
 				case NetMessageType.AllDamageData:
 					DamageCalcServer.ReceiveAllDamageDataFromClient(reader);
-					break;
-				case NetMessageType.ClientLanguage:
-					DamageCalcServer.ReceiveClinetLanguageFromServer(reader);
 					break;
 			}
         }
